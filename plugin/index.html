@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Flipper Remote</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Flipper Remote</h1>
+        <p class="sub">Pilote ton Flipper Zero depuis les lunettes G2</p>
+      </header>
+
+      <section class="card">
+        <h2>État</h2>
+        <dl class="status">
+          <dt>Relais</dt><dd id="st-relay" class="ko">—</dd>
+          <dt>Flipper</dt><dd id="st-flipper" class="ko">—</dd>
+          <dt>Batterie</dt><dd id="st-battery">—</dd>
+          <dt>Lunettes</dt><dd id="st-page">—</dd>
+        </dl>
+      </section>
+
+      <section class="card">
+        <h2>Écran du Flipper</h2>
+        <canvas id="preview" width="256" height="128"></canvas>
+        <div class="dpad">
+          <span></span><button data-key="UP">▲</button><span></span>
+          <button data-key="LEFT">◀</button><button data-key="OK" class="ok-btn">OK</button><button data-key="RIGHT">▶</button>
+          <span></span><button data-key="DOWN">▼</button><button data-key="BACK" class="back-btn">⮌</button>
+        </div>
+        <p class="hint">Appui long sur un bouton = appui long sur le Flipper. L'aperçu s'affiche en mode Télécommande.</p>
+      </section>
+
+      <section class="card">
+        <h2>Relais</h2>
+        <label for="relay-url">Adresse WebSocket</label>
+        <input id="relay-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" />
+        <div class="row">
+          <button id="save-url" class="primary">Enregistrer</button>
+          <button id="reset-url">Par défaut</button>
+        </div>
+        <p class="hint">Page FlipperLink Web dans Bluefy : colle l'adresse <code>wss://…/ws?role=glasses&amp;token=…</code> qu'elle affiche. App FlipperLink sur l'iPhone : <code>ws://127.0.0.1:8765</code>.</p>
+      </section>
+
+      <section class="card">
+        <h2>Gestes sur les lunettes</h2>
+        <ul class="gestures">
+          <li><b>Menus</b> : glisser pour naviguer, tap pour ouvrir, 2× tap pour revenir</li>
+          <li><b>Télécommande</b> : glisser ▲▼ (ou ◀▶), tap = OK, 2× tap = Retour, appui long = changer d'axe</li>
+          <li><b>Sub-GHz</b> : 2 taps sur le fichier pour émettre (sécurité)</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>Journal</h2>
+        <div id="log"></div>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

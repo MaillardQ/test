@@ -1,0 +1,4 @@
+websockets>=13
+pyserial>=3.5
+protobuf>=7.35,<8
+Pillow>=10   # uniquement pour --mock

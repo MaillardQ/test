@@ -1,0 +1,30 @@
+# Projet Xcode généré par XcodeGen :  brew install xcodegen && xcodegen
+name: FlipperLink
+options:
+  bundleIdPrefix: com.narrativestudio
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  FlipperLink:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings:
+      base:
+        # Avec un Apple ID gratuit, l'identifiant doit être unique : change-le si Xcode refuse
+        PRODUCT_BUNDLE_IDENTIFIER: com.narrativestudio.flipperlink
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        # DEVELOPMENT_TEAM: XXXXXXXXXX   # ou choisis ton équipe dans Xcode > Signing & Capabilities
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: FlipperLink
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSBluetoothAlwaysUsageDescription: "FlipperLink se connecte à ton Flipper Zero en Bluetooth pour le piloter depuis les lunettes Even G2."
+        UIBackgroundModes: [bluetooth-central, audio]

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.ehpk
+.venv/
+__pycache__/
+ios-FlipperLink/FlipperLink.xcodeproj/
+ios-FlipperLink/Sources/Info.plist
+.DS_Store
+.wrangler/
+ios-FlipperLink/build/
+*.ipa

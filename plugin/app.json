@@ -1,0 +1,19 @@
+{
+  "package_id": "com.narrativestudio.flipperremote",
+  "edition": "202601",
+  "name": "Flipper Remote",
+  "version": "0.1.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Connexion au relais FlipperLink (local) qui transmet les commandes à ton Flipper Zero.",
+      "whitelist": [
+        "ws://127.0.0.1:8765",
+        "http://127.0.0.1:8765"
+      ]
+    }
+  ],
+  "supported_languages": ["fr", "en"]
+}

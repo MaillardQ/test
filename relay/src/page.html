@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FlipperLink Web</title>
+<style>
+  :root { --bg:#0d0f0e; --card:#171a18; --line:#262b28; --text:#e9eee9; --muted:#8b968e; --accent:#ff8200; --ok:#3ddc84; --ko:#ff5c5c; color-scheme: dark;
+          font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  main { max-width:520px; margin:0 auto; padding:16px; display:grid; gap:12px; }
+  h1 { margin:8px 0 0; font-size:26px; letter-spacing:-.02em; }
+  h1::before { content:""; display:inline-block; width:10px; height:10px; background:var(--accent); border-radius:2px; margin-right:10px; vertical-align:middle; }
+  .sub { margin:4px 0 0; color:var(--muted); font-size:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  .card h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:600; }
+  dl { display:grid; grid-template-columns:110px 1fr; gap:6px 10px; margin:0; font-size:15px; }
+  dt { color:var(--muted); } dd { margin:0; }
+  .ok { color:var(--ok); } .ko { color:var(--ko); }
+  button { width:100%; background:#222724; color:var(--text); border:1px solid var(--line); border-radius:12px; padding:14px; font-size:16px; touch-action:manipulation; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#111; font-weight:700; font-size:17px; }
+  button:active { transform:scale(.98); }
+  .row { display:flex; gap:8px; margin-top:8px; } .row button { flex:1; padding:10px; font-size:14px; }
+  code { display:block; font:12.5px ui-monospace, Menlo, monospace; background:#0f1211; border:1px solid var(--line); border-radius:10px; padding:10px; word-break:break-all; user-select:all; -webkit-user-select:all; }
+  .hint { color:var(--muted); font-size:12.5px; margin:8px 0 0; line-height:1.45; }
+  #log { font:12px ui-monospace, Menlo, monospace; color:var(--muted); max-height:200px; overflow:auto; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>FlipperLink Web</h1>
+    <p class="sub">Relie ton Flipper Zero aux lunettes G2, sans app à installer</p>
+  </header>
+
+  <section class="card">
+    <button id="connect" class="primary">Connecter le Flipper</button>
+    <p class="hint">Ferme l'app officielle Flipper avant. 1re fois : saisis le code PIN affiché sur le Flipper. <b>Garde cette page ouverte au premier plan</b> (l'écran reste allumé).</p>
+  </section>
+
+  <section class="card">
+    <h2>État</h2>
+    <dl>
+      <dt>Flipper</dt><dd id="st-ble" class="ko">non connecté</dd>
+      <dt>Relais</dt><dd id="st-ws" class="ko">—</dd>
+      <dt>Lunettes</dt><dd id="st-glasses" class="ko">en attente</dd>
+      <dt>Trafic</dt><dd id="st-bytes">↓ 0 o · ↑ 0 o</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>Adresse à mettre dans le plugin</h2>
+    <code id="glasses-url">…</code>
+    <div class="row">
+      <button id="copy">Copier</button>
+      <button id="regen">Nouveau jeton</button>
+    </div>
+    <p class="hint">Dans l'app Even, plugin Flipper Remote → section Relais → colle l'adresse → Enregistrer. Le jeton est secret : quiconque l'a peut piloter ton Flipper.</p>
+  </section>
+
+  <section class="card">
+    <h2>Journal</h2>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+'use strict'
+// UUID du service série BLE du Flipper (firmware : targets/f7/ble_glue/services/serial_service_uuid.inc)
+const SERVICE = '8fe5b3d5-2e7f-4a98-2a48-7acc60fe0000'
+const TX = '19ed82ae-ed21-4c9d-4145-228e61fe0000'   // Flipper → téléphone (indications)
+const RX = '19ed82ae-ed21-4c9d-4145-228e62fe0000'   // téléphone → Flipper (écriture)
+const FLOW = '19ed82ae-ed21-4c9d-4145-228e63fe0000' // place libre côté Flipper (UInt32 big-endian)
+const CHUNK = 128 // taille d'écriture BLE prudente (MTU iOS ≈ 185)
+// Main{command_id: 65000, gui_stop_screen_stream_request{}} : coupe le flux écran quand les lunettes partent
+const STOP_STREAM = new Uint8Array([0x07, 0x08, 0xe8, 0xfb, 0x03, 0xaa, 0x01, 0x00])
+
+const $ = id => document.getElementById(id)
+const logEl = $('log')
+function log(m) {
+  const d = document.createElement('div')
+  d.textContent = new Date().toLocaleTimeString('fr-FR') + '  ' + m
+  logEl.prepend(d)
+  while (logEl.childElementCount > 80) logEl.lastElementChild.remove()
+  console.log('[FlipperLink] ' + m)
+}
+function setState(id, text, ok) { const e = $(id); e.textContent = text; e.className = ok ? 'ok' : 'ko' }
+
+// ---------- jeton ----------
+function newToken() {
+  const b = new Uint8Array(18); crypto.getRandomValues(b)
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+let token = localStorage.getItem('flipperlink.token')
+if (!token) { token = newToken(); localStorage.setItem('flipperlink.token', token) }
+const wsBase = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'
+function showUrl() { $('glasses-url').textContent = `${wsBase}?role=glasses&token=${token}` }
+showUrl()
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('glasses-url').textContent); log('adresse copiée') }
+  catch { log('copie impossible : sélectionne le texte et copie-le à la main') }
+}
+$('regen').onclick = () => {
+  if (!confirm('Créer un nouveau jeton ? Il faudra recoller l\'adresse dans le plugin.')) return
+  token = newToken(); localStorage.setItem('flipperlink.token', token); showUrl(); ws?.close()
+}
+
+// ---------- découpage des messages RPC (préfixe varint) ----------
+let buf = new Uint8Array(0)
+function split(chunk) {
+  const n = new Uint8Array(buf.length + chunk.length); n.set(buf); n.set(chunk, buf.length); buf = n
+  const out = []
+  for (;;) {
+    let len = 0, shift = 0, i = 0, done = false
+    while (i < buf.length) { const b = buf[i++]; len |= (b & 0x7f) << shift; if (!(b & 0x80)) { done = true; break } shift += 7; if (shift > 28) { buf = new Uint8Array(0); return out } }
+    if (!done || buf.length < i + len) return out
+    out.push(buf.slice(0, i + len)); buf = buf.slice(i + len)
+  }
+}
+
+// ---------- état ----------
+let device, rxChar, bleState = 'disconnected'
+let free = 0, queue = new Uint8Array(0), pumping = false
+let muted = false, bytesIn = 0, bytesOut = 0
+const fmt = n => n < 1024 ? n + ' o' : n < 1048576 ? (n / 1024).toFixed(1) + ' Ko' : (n / 1048576).toFixed(1) + ' Mo'
+const showBytes = () => { $('st-bytes').textContent = `↓ ${fmt(bytesIn)} · ↑ ${fmt(bytesOut)}` }
+
+function sendStatus() {
+  wsSend(JSON.stringify({ t: 'status', flipper: bleState, name: device?.name || 'Flipper', via: 'bluefy' }))
+}
+function setBle(s) {
+  bleState = s
+  setState('st-ble', { connected: 'connecté' + (device?.name ? ' · ' + device.name : ''), connecting: 'connexion…', disconnected: 'non connecté', scanning: 'recherche…' }[s] || s, s === 'connected')
+  sendStatus()
+}
+
+// ---------- Bluetooth ----------
+async function bleWrite(data) {
+  const q = new Uint8Array(queue.length + data.length); q.set(queue); q.set(data, queue.length); queue = q
+  if (pumping) return
+  pumping = true
+  try {
+    while (queue.length && free > 0 && rxChar) {
+      const n = Math.min(queue.length, free, CHUNK)
+      const part = queue.slice(0, n)
+      if (rxChar.writeValueWithoutResponse) await rxChar.writeValueWithoutResponse(part)
+      else await rxChar.writeValue(part)
+      queue = queue.slice(n); free -= n
+    }
+  } catch (e) { log('écriture BLE : ' + e.message) }
+  finally { pumping = false }
+}
+
+async function connectBle() {
+  if (!navigator.bluetooth) { log('Bluetooth web indisponible : ouvre cette page dans Bluefy'); alert('Ouvre cette page dans le navigateur Bluefy (App Store).'); return }
+  try {
+    setBle('scanning')
+    try {
+      device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'Flipper' }], optionalServices: [SERVICE] })
+    } catch (e) {
+      if (e.name === 'NotFoundError' && /cancel/i.test(e.message)) throw e
+      log('filtre par nom refusé, liste complète : ' + e.message)
+      device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE] })
+    }
+    device.addEventListener('gattserverdisconnected', onBleLost)
+    await openGatt()
+  } catch (e) { log('connexion : ' + e.message); setBle('disconnected') }
+}
+
+async function openGatt() {
+  setBle('connecting')
+  const server = await device.gatt.connect()
+  const svc = await server.getPrimaryService(SERVICE)
+  const [tx, rx, flow] = await Promise.all([svc.getCharacteristic(TX), svc.getCharacteristic(RX), svc.getCharacteristic(FLOW)])
+  rxChar = rx
+  flow.addEventListener('characteristicvaluechanged', e => { free = e.target.value.getUint32(0, false); bleWrite(new Uint8Array(0)) })
+  tx.addEventListener('characteristicvaluechanged', e => {
+    const v = e.target.value
+    const data = new Uint8Array(v.buffer, v.byteOffset, v.byteLength)
+    bytesIn += data.length; showBytes()
+    for (const msg of split(data)) if (!muted) wsSend(msg)
+  })
+  await tx.startNotifications() // déclenche l'appairage (code PIN sur le Flipper)
+  await flow.startNotifications()
+  free = (await flow.readValue()).getUint32(0, false)
+  buf = new Uint8Array(0); queue = new Uint8Array(0)
+  log('session RPC prête (' + (device.name || 'Flipper') + ')')
+  setBle('connected')
+}
+
+let retry = 0
+async function onBleLost() {
+  rxChar = undefined; free = 0
+  setBle('disconnected')
+  log('Flipper déconnecté, nouvelle tentative…')
+  while (device && !device.gatt.connected) {
+    await new Promise(r => setTimeout(r, Math.min(10000, 1000 * 2 ** retry++)))
+    try { await openGatt(); retry = 0; return } catch (e) { log('reconnexion : ' + e.message) }
+  }
+}
+
+$('connect').onclick = connectBle
+
+// ---------- relais ----------
+let ws, wsRetry = 0, pinger
+function wsSend(d) { if (ws && ws.readyState === 1) { ws.send(d); if (typeof d !== 'string') { bytesOut += d.length; showBytes() } } }
+function connectWs() {
+  setState('st-ws', 'connexion…', false)
+  ws = new WebSocket(`${wsBase}?role=flipper&token=${token}`)
+  ws.binaryType = 'arraybuffer'
+  ws.onopen = () => {
+    wsRetry = 0; setState('st-ws', 'connecté', true); log('relais connecté'); sendStatus()
+    clearInterval(pinger); pinger = setInterval(() => wsSend('{"t":"ping"}'), 25000)
+  }
+  ws.onmessage = ev => {
+    if (typeof ev.data === 'string') {
+      let m; try { m = JSON.parse(ev.data) } catch { return }
+      if (m.t === 'client') {
+        setState('st-glasses', m.on ? 'connectées' : 'en attente', m.on)
+        log(m.on ? 'lunettes connectées' : 'lunettes déconnectées')
+        if (m.on) { muted = true; sendStatus() }
+        else if (bleState === 'connected') bleWrite(STOP_STREAM)
+      }
+      return
+    }
+    muted = false // 1re requête des lunettes : on transmet de nouveau les réponses
+    bleWrite(new Uint8Array(ev.data))
+  }
+  ws.onclose = () => {
+    clearInterval(pinger)
+    setState('st-ws', 'hors ligne', false); setState('st-glasses', 'en attente', false)
+    setTimeout(connectWs, Math.min(10000, 500 * 2 ** wsRetry++))
+  }
+  ws.onerror = () => log('erreur relais')
+}
+connectWs()
+
+// ---------- garder l'écran allumé (Bluefy doit rester au premier plan) ----------
+let lock
+async function keepAwake() { try { lock = await navigator.wakeLock?.request('screen') } catch { /* non supporté */ } }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake() })
+keepAwake()
+</script>
+</body>
+</html>
