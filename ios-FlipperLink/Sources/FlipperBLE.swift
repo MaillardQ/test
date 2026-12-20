@@ -11,6 +11,8 @@ final class FlipperBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     static let rxUUID = CBUUID(string: "19ED82AE-ED21-4C9D-4145-228E62FE0000")
     /// Place libre dans le tampon du Flipper (UInt32 big-endian, notifications)
     static let flowUUID = CBUUID(string: "19ED82AE-ED21-4C9D-4145-228E63FE0000")
+    /// Identifiants 16 bits annoncés par le Flipper (profil série : 0x3080 + couleur du boîtier)
+    static let advUUIDs: Set<CBUUID> = [CBUUID(string: "3080"), CBUUID(string: "3081"), CBUUID(string: "3082"), CBUUID(string: "3083")]
     /// Taille max d'un paquet côté Flipper (BLE_SVC_SERIAL_DATA_LEN_MAX)
     static let maxPacket = 486
 
@@ -34,6 +36,7 @@ final class FlipperBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     private(set) var name: String?
 
     private let savedIdKey = "flipperlink.peripheral"
+    private var seen = Set<UUID>()
 
     override init() {
         super.init()
@@ -86,10 +89,26 @@ final class FlipperBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             connect(p)
             return
         }
-        // 3. Recherche (au premier plan : le Flipper n'annonce pas forcément le service série)
+        // 3. Recherche : par nom « Flipper … » ou identifiant d'annonce 0x308x
         set(.scanning)
+        seen.removeAll()
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         log("recherche d'un Flipper…")
+        scheduleConnectedCheck()
+    }
+
+    /// Pendant la recherche, vérifie toutes les 3 s si un Flipper est déjà connecté à l'iPhone
+    /// (par exemple via l'app officielle) : il n'apparaît alors pas dans la recherche.
+    private func scheduleConnectedCheck() {
+        queue.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self = self, self.state == .scanning, self.central.state == .poweredOn else { return }
+            if let p = self.central.retrieveConnectedPeripherals(withServices: [Self.serviceUUID]).first {
+                self.log("Flipper déjà connecté au système : réutilisation")
+                self.connect(p)
+            } else {
+                self.scheduleConnectedCheck()
+            }
+        }
     }
 
     private func connect(_ p: CBPeripheral) {
@@ -126,8 +145,14 @@ final class FlipperBLE: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let advName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         let n = advName ?? p.name ?? ""
-        guard n.hasPrefix("Flipper") else { return }
-        log("trouvé : \(n)")
+        let uuids = Set((advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? [])
+        let isFlipper = n.localizedCaseInsensitiveContains("flipper") || !uuids.isDisjoint(with: Self.advUUIDs)
+        // diagnostic : liste les appareils nommés détectés (20 max)
+        if !n.isEmpty && seen.count < 20 && seen.insert(p.identifier).inserted {
+            log("vu : \(n) (\(RSSI) dBm)\(isFlipper ? " ← Flipper" : "")")
+        }
+        guard isFlipper else { return }
+        log("trouvé : \(n.isEmpty ? "Flipper" : n)")
         connect(p)
     }
 
